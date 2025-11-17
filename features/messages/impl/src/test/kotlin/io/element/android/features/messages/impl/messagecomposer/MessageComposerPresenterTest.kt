@@ -1,7 +1,8 @@
 /*
- * Copyright 2023, 2024 New Vector Ltd.
+ * Copyright (c) 2025 Element Creations Ltd.
+ * Copyright 2023-2025 New Vector Ltd.
  *
- * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+ * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial.
  * Please see LICENSE files in the repository root for full details.
  */
 
@@ -32,9 +33,6 @@ import io.element.android.features.messages.impl.utils.FakeTextPillificationHelp
 import io.element.android.features.messages.impl.utils.TextPillificationHelper
 import io.element.android.libraries.core.mimetype.MimeTypes
 import io.element.android.libraries.designsystem.utils.snackbar.SnackbarDispatcher
-import io.element.android.libraries.featureflag.api.FeatureFlagService
-import io.element.android.libraries.featureflag.api.FeatureFlags
-import io.element.android.libraries.featureflag.test.FakeFeatureFlagService
 import io.element.android.libraries.matrix.api.core.EventId
 import io.element.android.libraries.matrix.api.core.RoomId
 import io.element.android.libraries.matrix.api.core.ThreadId
@@ -48,6 +46,7 @@ import io.element.android.libraries.matrix.api.room.RoomMembersState
 import io.element.android.libraries.matrix.api.room.RoomMembershipState
 import io.element.android.libraries.matrix.api.room.draft.ComposerDraft
 import io.element.android.libraries.matrix.api.room.draft.ComposerDraftType
+import io.element.android.libraries.matrix.api.timeline.Timeline
 import io.element.android.libraries.matrix.api.timeline.TimelineException
 import io.element.android.libraries.matrix.api.timeline.item.event.EventOrTransactionId
 import io.element.android.libraries.matrix.api.timeline.item.event.InReplyTo
@@ -74,16 +73,20 @@ import io.element.android.libraries.matrix.test.timeline.FakeTimeline
 import io.element.android.libraries.matrix.ui.messages.reply.InReplyToDetails
 import io.element.android.libraries.mediapickers.api.PickerProvider
 import io.element.android.libraries.mediapickers.test.FakePickerProvider
+import io.element.android.libraries.mediaupload.api.MediaOptimizationConfig
 import io.element.android.libraries.mediaupload.api.MediaPreProcessor
 import io.element.android.libraries.mediaupload.api.MediaSender
 import io.element.android.libraries.mediaupload.api.MediaUploadInfo
+import io.element.android.libraries.mediaupload.test.FakeMediaOptimizationConfigProvider
 import io.element.android.libraries.mediaupload.test.FakeMediaPreProcessor
 import io.element.android.libraries.mediaviewer.test.FakeLocalMediaFactory
 import io.element.android.libraries.permissions.api.PermissionsPresenter
 import io.element.android.libraries.permissions.test.FakePermissionsPresenter
 import io.element.android.libraries.permissions.test.FakePermissionsPresenterFactory
 import io.element.android.libraries.preferences.api.store.SessionPreferencesStore
+import io.element.android.libraries.preferences.api.store.VideoCompressionPreset
 import io.element.android.libraries.preferences.test.InMemorySessionPreferencesStore
+import io.element.android.libraries.push.test.notifications.conversations.FakeNotificationConversationService
 import io.element.android.libraries.textcomposer.mentions.MentionSpanProvider
 import io.element.android.libraries.textcomposer.mentions.MentionSpanTheme
 import io.element.android.libraries.textcomposer.mentions.ResolvedSuggestion
@@ -122,14 +125,12 @@ class MessageComposerPresenterTest {
     private val pickerProvider = FakePickerProvider().apply {
         givenResult(mockk()) // Uri is not available in JVM, so the only way to have a non-null Uri is using Mockk
     }
-    private val featureFlagService = FakeFeatureFlagService(
-        mapOf(FeatureFlags.LocationSharing.key to true)
-    )
     private val mediaPreProcessor = FakeMediaPreProcessor()
     private val snackbarDispatcher = SnackbarDispatcher()
     private val mockMediaUrl: Uri = mockk("localMediaUri")
     private val localMediaFactory = FakeLocalMediaFactory(mockMediaUrl)
     private val analyticsService = FakeAnalyticsService()
+    private val notificationConversationService = FakeNotificationConversationService()
 
     @Test
     fun `present - initial state`() = runTest {
@@ -153,10 +154,10 @@ class MessageComposerPresenterTest {
             presenter.present()
         }.test {
             val initialState = awaitFirstItem()
-            initialState.eventSink.invoke(MessageComposerEvents.ToggleFullScreenState)
+            initialState.eventSink.invoke(MessageComposerEvent.ToggleFullScreenState)
             val fullscreenState = awaitItem()
             assertThat(fullscreenState.isFullScreen).isTrue()
-            fullscreenState.eventSink.invoke(MessageComposerEvents.ToggleFullScreenState)
+            fullscreenState.eventSink.invoke(MessageComposerEvent.ToggleFullScreenState)
             val notFullscreenState = awaitItem()
             assertThat(notFullscreenState.isFullScreen).isFalse()
         }
@@ -195,7 +196,7 @@ class MessageComposerPresenterTest {
         }.test {
             var state = awaitFirstItem()
             val mode = anEditMode(message = ANOTHER_MESSAGE)
-            state.eventSink.invoke(MessageComposerEvents.SetMode(mode))
+            state.eventSink.invoke(MessageComposerEvent.SetMode(mode))
             state = awaitItem()
             assertThat(state.mode).isEqualTo(mode)
             assertThat(state.textEditorState.messageHtml()).isEqualTo(ANOTHER_MESSAGE)
@@ -237,7 +238,7 @@ class MessageComposerPresenterTest {
         }.test {
             var state = awaitFirstItem()
             val mode = anEditCaptionMode(caption = A_CAPTION)
-            state.eventSink.invoke(MessageComposerEvents.SetMode(mode))
+            state.eventSink.invoke(MessageComposerEvent.SetMode(mode))
             state = awaitItem()
             assertThat(state.mode).isEqualTo(mode)
             assertThat(state.textEditorState.messageHtml()).isEqualTo(A_CAPTION)
@@ -279,11 +280,11 @@ class MessageComposerPresenterTest {
         presenter.test {
             var state = awaitFirstItem()
             val mode = anEditCaptionMode(caption = A_CAPTION)
-            state.eventSink.invoke(MessageComposerEvents.SetMode(mode))
+            state.eventSink.invoke(MessageComposerEvent.SetMode(mode))
             state = awaitItem()
             assertThat(state.mode).isEqualTo(mode)
             assertThat(state.textEditorState.messageMarkdown(permalinkBuilder)).isEqualTo(A_CAPTION)
-            state.eventSink.invoke(MessageComposerEvents.SendMessage)
+            state.eventSink.invoke(MessageComposerEvent.SendMessage)
             val messageSentState = awaitItem()
             assertThat(messageSentState.textEditorState.messageMarkdown(permalinkBuilder)).isEqualTo("")
             waitForPredicate { analyticsService.capturedEvents.size == 1 }
@@ -320,13 +321,13 @@ class MessageComposerPresenterTest {
         }.test {
             var state = awaitFirstItem()
             val editMode = anEditMode(message = ANOTHER_MESSAGE)
-            state.eventSink.invoke(MessageComposerEvents.SetMode(editMode))
+            state.eventSink.invoke(MessageComposerEvent.SetMode(editMode))
             state = awaitItem()
             assertThat(state.mode).isEqualTo(editMode)
             assertThat(state.textEditorState.messageHtml()).isEqualTo(ANOTHER_MESSAGE)
 
             val replyMode = aReplyMode()
-            state.eventSink.invoke(MessageComposerEvents.SetMode(replyMode))
+            state.eventSink.invoke(MessageComposerEvent.SetMode(replyMode))
             state = awaitItem()
             assertThat(state.mode).isEqualTo(replyMode)
             assertThat(state.textEditorState.messageHtml()).isEmpty()
@@ -349,7 +350,7 @@ class MessageComposerPresenterTest {
         }.test {
             var state = awaitFirstItem()
             val mode = aReplyMode()
-            state.eventSink.invoke(MessageComposerEvents.SetMode(mode))
+            state.eventSink.invoke(MessageComposerEvent.SetMode(mode))
             state = awaitItem()
             assertThat(state.mode).isEqualTo(mode)
             assertThat(state.textEditorState.messageHtml()).isEqualTo("")
@@ -365,7 +366,7 @@ class MessageComposerPresenterTest {
         }.test {
             var state = awaitFirstItem()
             val mode = aReplyMode()
-            state.eventSink.invoke(MessageComposerEvents.SetMode(mode))
+            state.eventSink.invoke(MessageComposerEvent.SetMode(mode))
             state = awaitItem()
             assertThat(state.mode).isEqualTo(mode)
             state.textEditorState.setHtml(A_REPLY)
@@ -394,7 +395,7 @@ class MessageComposerPresenterTest {
             initialState.textEditorState.setHtml(A_MESSAGE)
             val withMessageState = awaitItem()
             assertThat(withMessageState.textEditorState.messageHtml()).isEqualTo(A_MESSAGE)
-            withMessageState.eventSink.invoke(MessageComposerEvents.SendMessage)
+            withMessageState.eventSink.invoke(MessageComposerEvent.SendMessage)
             val messageSentState = awaitItem()
             assertThat(messageSentState.textEditorState.messageHtml()).isEqualTo("")
             waitForPredicate { analyticsService.capturedEvents.size == 1 }
@@ -431,7 +432,7 @@ class MessageComposerPresenterTest {
             val withMessageState = awaitItem()
             assertThat(withMessageState.textEditorState.messageMarkdown(permalinkBuilder)).isEqualTo(A_MESSAGE)
             assertThat(withMessageState.textEditorState.messageHtml()).isNull()
-            withMessageState.eventSink.invoke(MessageComposerEvents.SendMessage)
+            withMessageState.eventSink.invoke(MessageComposerEvent.SendMessage)
             val messageSentState = awaitItem()
             assertThat(messageSentState.textEditorState.messageMarkdown(permalinkBuilder)).isEqualTo("")
             waitForPredicate { analyticsService.capturedEvents.size == 1 }
@@ -468,14 +469,14 @@ class MessageComposerPresenterTest {
             val initialState = awaitFirstItem()
             assertThat(initialState.textEditorState.messageHtml()).isEqualTo("")
             val mode = anEditMode()
-            initialState.eventSink.invoke(MessageComposerEvents.SetMode(mode))
+            initialState.eventSink.invoke(MessageComposerEvent.SetMode(mode))
             val withMessageState = awaitItem()
             assertThat(withMessageState.mode).isEqualTo(mode)
             assertThat(withMessageState.textEditorState.messageHtml()).isEqualTo(A_MESSAGE)
             withMessageState.textEditorState.setHtml(ANOTHER_MESSAGE)
             val withEditedMessageState = awaitItem()
             assertThat(withEditedMessageState.textEditorState.messageHtml()).isEqualTo(ANOTHER_MESSAGE)
-            withEditedMessageState.eventSink.invoke(MessageComposerEvents.SendMessage)
+            withEditedMessageState.eventSink.invoke(MessageComposerEvent.SendMessage)
             skipItems(1)
             val messageSentState = awaitItem()
             assertThat(messageSentState.textEditorState.messageHtml()).isEqualTo("")
@@ -523,14 +524,14 @@ class MessageComposerPresenterTest {
             val initialState = awaitFirstItem()
             assertThat(initialState.textEditorState.messageHtml()).isEqualTo("")
             val mode = anEditMode()
-            initialState.eventSink.invoke(MessageComposerEvents.SetMode(mode))
+            initialState.eventSink.invoke(MessageComposerEvent.SetMode(mode))
             val withMessageState = awaitItem()
             assertThat(withMessageState.mode).isEqualTo(mode)
             assertThat(withMessageState.textEditorState.messageHtml()).isEqualTo(A_MESSAGE)
             withMessageState.textEditorState.setHtml(ANOTHER_MESSAGE)
             val withEditedMessageState = awaitItem()
             assertThat(withEditedMessageState.textEditorState.messageHtml()).isEqualTo(ANOTHER_MESSAGE)
-            withEditedMessageState.eventSink.invoke(MessageComposerEvents.SendMessage)
+            withEditedMessageState.eventSink.invoke(MessageComposerEvent.SendMessage)
             skipItems(1)
             val messageSentState = awaitItem()
             assertThat(messageSentState.textEditorState.messageHtml()).isEqualTo("")
@@ -578,14 +579,14 @@ class MessageComposerPresenterTest {
             val initialState = awaitFirstItem()
             assertThat(initialState.textEditorState.messageHtml()).isEqualTo("")
             val mode = anEditMode(eventOrTransactionId = A_TRANSACTION_ID.toEventOrTransactionId())
-            initialState.eventSink.invoke(MessageComposerEvents.SetMode(mode))
+            initialState.eventSink.invoke(MessageComposerEvent.SetMode(mode))
             val withMessageState = awaitItem()
             assertThat(withMessageState.mode).isEqualTo(mode)
             assertThat(withMessageState.textEditorState.messageHtml()).isEqualTo(A_MESSAGE)
             withMessageState.textEditorState.setHtml(ANOTHER_MESSAGE)
             val withEditedMessageState = awaitItem()
             assertThat(withEditedMessageState.textEditorState.messageHtml()).isEqualTo(ANOTHER_MESSAGE)
-            withEditedMessageState.eventSink.invoke(MessageComposerEvents.SendMessage)
+            withEditedMessageState.eventSink.invoke(MessageComposerEvent.SendMessage)
             skipItems(1)
             val messageSentState = awaitItem()
             assertThat(messageSentState.textEditorState.messageHtml()).isEqualTo("")
@@ -628,13 +629,13 @@ class MessageComposerPresenterTest {
             val initialState = awaitFirstItem()
             assertThat(initialState.textEditorState.messageHtml()).isEqualTo("")
             val mode = aReplyMode()
-            initialState.eventSink.invoke(MessageComposerEvents.SetMode(mode))
+            initialState.eventSink.invoke(MessageComposerEvent.SetMode(mode))
             val state = awaitItem()
             assertThat(state.mode).isEqualTo(mode)
             assertThat(state.textEditorState.messageHtml()).isEqualTo("")
             state.textEditorState.setHtml(A_REPLY)
             assertThat(state.textEditorState.messageHtml()).isEqualTo(A_REPLY)
-            state.eventSink.invoke(MessageComposerEvents.SendMessage)
+            state.eventSink.invoke(MessageComposerEvent.SendMessage)
             val messageSentState = awaitItem()
             assertThat(messageSentState.textEditorState.messageHtml()).isEqualTo("")
 
@@ -663,7 +664,7 @@ class MessageComposerPresenterTest {
         }.test {
             val initialState = awaitFirstItem()
             assertThat(initialState.showAttachmentSourcePicker).isFalse()
-            initialState.eventSink(MessageComposerEvents.AddAttachment)
+            initialState.eventSink(MessageComposerEvent.AddAttachment)
             assertThat(awaitItem().showAttachmentSourcePicker).isTrue()
         }
     }
@@ -675,10 +676,10 @@ class MessageComposerPresenterTest {
             presenter.present()
         }.test {
             val initialState = awaitFirstItem()
-            initialState.eventSink(MessageComposerEvents.AddAttachment)
+            initialState.eventSink(MessageComposerEvent.AddAttachment)
             skipItems(1)
 
-            initialState.eventSink(MessageComposerEvents.DismissAttachmentMenu)
+            initialState.eventSink(MessageComposerEvent.DismissAttachmentMenu)
             assertThat(awaitItem().showAttachmentSourcePicker).isFalse()
         }
     }
@@ -688,7 +689,7 @@ class MessageComposerPresenterTest {
         val room = FakeJoinedRoom(
             typingNoticeResult = { Result.success(Unit) }
         )
-        val onPreviewAttachmentLambda = lambdaRecorder { _: ImmutableList<Attachment> -> }
+        val onPreviewAttachmentLambda = lambdaRecorder { _: ImmutableList<Attachment>, _: EventId? -> }
         val navigator = FakeMessagesNavigator(
             onPreviewAttachmentLambda = onPreviewAttachmentLambda
         )
@@ -718,7 +719,7 @@ class MessageComposerPresenterTest {
             presenter.present()
         }.test {
             val initialState = awaitFirstItem()
-            initialState.eventSink(MessageComposerEvents.PickAttachmentSource.FromGallery)
+            initialState.eventSink(MessageComposerEvent.PickAttachmentSource.FromGallery)
             onPreviewAttachmentLambda.assertions().isCalledOnce()
         }
     }
@@ -728,7 +729,7 @@ class MessageComposerPresenterTest {
         val room = FakeJoinedRoom(
             typingNoticeResult = { Result.success(Unit) }
         )
-        val onPreviewAttachmentLambda = lambdaRecorder { _: ImmutableList<Attachment> -> }
+        val onPreviewAttachmentLambda = lambdaRecorder { _: ImmutableList<Attachment>, _: EventId? -> }
         val navigator = FakeMessagesNavigator(
             onPreviewAttachmentLambda = onPreviewAttachmentLambda
         )
@@ -759,7 +760,7 @@ class MessageComposerPresenterTest {
             presenter.present()
         }.test {
             val initialState = awaitFirstItem()
-            initialState.eventSink(MessageComposerEvents.PickAttachmentSource.FromGallery)
+            initialState.eventSink(MessageComposerEvent.PickAttachmentSource.FromGallery)
             onPreviewAttachmentLambda.assertions().isCalledOnce()
         }
     }
@@ -775,7 +776,7 @@ class MessageComposerPresenterTest {
             presenter.present()
         }.test {
             val initialState = awaitFirstItem()
-            initialState.eventSink(MessageComposerEvents.PickAttachmentSource.FromGallery)
+            initialState.eventSink(MessageComposerEvent.PickAttachmentSource.FromGallery)
             // No crashes here, otherwise it fails
         }
     }
@@ -785,7 +786,7 @@ class MessageComposerPresenterTest {
         val room = FakeJoinedRoom(
             typingNoticeResult = { Result.success(Unit) }
         )
-        val onPreviewAttachmentLambda = lambdaRecorder { _: ImmutableList<Attachment> -> }
+        val onPreviewAttachmentLambda = lambdaRecorder { _: ImmutableList<Attachment>, _: EventId? -> }
         val navigator = FakeMessagesNavigator(
             onPreviewAttachmentLambda = onPreviewAttachmentLambda
         )
@@ -797,7 +798,7 @@ class MessageComposerPresenterTest {
             presenter.present()
         }.test {
             val initialState = awaitFirstItem()
-            initialState.eventSink(MessageComposerEvents.PickAttachmentSource.FromFiles)
+            initialState.eventSink(MessageComposerEvent.PickAttachmentSource.FromFiles)
             onPreviewAttachmentLambda.assertions().isCalledOnce()
         }
     }
@@ -812,10 +813,10 @@ class MessageComposerPresenterTest {
             presenter.present()
         }.test {
             val initialState = awaitFirstItem()
-            initialState.eventSink(MessageComposerEvents.AddAttachment)
+            initialState.eventSink(MessageComposerEvent.AddAttachment)
             val attachmentOpenState = awaitItem()
             assertThat(attachmentOpenState.showAttachmentSourcePicker).isTrue()
-            initialState.eventSink(MessageComposerEvents.PickAttachmentSource.Poll)
+            initialState.eventSink(MessageComposerEvent.PickAttachmentSource.Poll)
             val finalState = awaitItem()
             assertThat(finalState.showAttachmentSourcePicker).isFalse()
         }
@@ -831,10 +832,10 @@ class MessageComposerPresenterTest {
             presenter.present()
         }.test {
             val initialState = awaitFirstItem()
-            initialState.eventSink(MessageComposerEvents.AddAttachment)
+            initialState.eventSink(MessageComposerEvent.AddAttachment)
             val attachmentOpenState = awaitItem()
             assertThat(attachmentOpenState.showAttachmentSourcePicker).isTrue()
-            initialState.eventSink(MessageComposerEvents.PickAttachmentSource.Location)
+            initialState.eventSink(MessageComposerEvent.PickAttachmentSource.Location)
             val finalState = awaitItem()
             assertThat(finalState.showAttachmentSourcePicker).isFalse()
         }
@@ -846,7 +847,7 @@ class MessageComposerPresenterTest {
             typingNoticeResult = { Result.success(Unit) }
         )
         val permissionPresenter = FakePermissionsPresenter().apply { setPermissionGranted() }
-        val onPreviewAttachmentLambda = lambdaRecorder { _: ImmutableList<Attachment> -> }
+        val onPreviewAttachmentLambda = lambdaRecorder { _: ImmutableList<Attachment>, _: EventId? -> }
         val navigator = FakeMessagesNavigator(
             onPreviewAttachmentLambda = onPreviewAttachmentLambda
         )
@@ -859,7 +860,7 @@ class MessageComposerPresenterTest {
             presenter.present()
         }.test {
             val initialState = awaitFirstItem()
-            initialState.eventSink(MessageComposerEvents.PickAttachmentSource.PhotoFromCamera)
+            initialState.eventSink(MessageComposerEvent.PickAttachmentSource.PhotoFromCamera)
             onPreviewAttachmentLambda.assertions().isCalledOnce()
         }
     }
@@ -870,7 +871,7 @@ class MessageComposerPresenterTest {
             typingNoticeResult = { Result.success(Unit) }
         )
         val permissionPresenter = FakePermissionsPresenter()
-        val onPreviewAttachmentLambda = lambdaRecorder { _: ImmutableList<Attachment> -> }
+        val onPreviewAttachmentLambda = lambdaRecorder { _: ImmutableList<Attachment>, _: EventId? -> }
         val navigator = FakeMessagesNavigator(
             onPreviewAttachmentLambda = onPreviewAttachmentLambda
         )
@@ -883,7 +884,7 @@ class MessageComposerPresenterTest {
             presenter.present()
         }.test {
             val initialState = awaitFirstItem()
-            initialState.eventSink(MessageComposerEvents.PickAttachmentSource.PhotoFromCamera)
+            initialState.eventSink(MessageComposerEvent.PickAttachmentSource.PhotoFromCamera)
             permissionPresenter.setPermissionGranted()
             onPreviewAttachmentLambda.assertions().isCalledOnce()
             cancelAndIgnoreRemainingEvents()
@@ -896,7 +897,7 @@ class MessageComposerPresenterTest {
             typingNoticeResult = { Result.success(Unit) }
         )
         val permissionPresenter = FakePermissionsPresenter().apply { setPermissionGranted() }
-        val onPreviewAttachmentLambda = lambdaRecorder { _: ImmutableList<Attachment> -> }
+        val onPreviewAttachmentLambda = lambdaRecorder { _: ImmutableList<Attachment>, _: EventId? -> }
         val navigator = FakeMessagesNavigator(
             onPreviewAttachmentLambda = onPreviewAttachmentLambda
         )
@@ -909,7 +910,7 @@ class MessageComposerPresenterTest {
             presenter.present()
         }.test {
             val initialState = awaitFirstItem()
-            initialState.eventSink(MessageComposerEvents.PickAttachmentSource.VideoFromCamera)
+            initialState.eventSink(MessageComposerEvent.PickAttachmentSource.VideoFromCamera)
             onPreviewAttachmentLambda.assertions().isCalledOnce()
         }
     }
@@ -920,7 +921,7 @@ class MessageComposerPresenterTest {
             typingNoticeResult = { Result.success(Unit) }
         )
         val permissionPresenter = FakePermissionsPresenter()
-        val onPreviewAttachmentLambda = lambdaRecorder { _: ImmutableList<Attachment> -> }
+        val onPreviewAttachmentLambda = lambdaRecorder { _: ImmutableList<Attachment>, _: EventId? -> }
         val navigator = FakeMessagesNavigator(
             onPreviewAttachmentLambda = onPreviewAttachmentLambda
         )
@@ -933,7 +934,7 @@ class MessageComposerPresenterTest {
             presenter.present()
         }.test {
             val initialState = awaitFirstItem()
-            initialState.eventSink(MessageComposerEvents.PickAttachmentSource.VideoFromCamera)
+            initialState.eventSink(MessageComposerEvent.PickAttachmentSource.VideoFromCamera)
             val permissionState = awaitItem()
             assertThat(permissionState.showAttachmentSourcePicker).isFalse()
             permissionPresenter.setPermissionGranted()
@@ -950,7 +951,7 @@ class MessageComposerPresenterTest {
             presenter.present()
         }.test {
             val initialState = awaitFirstItem()
-            initialState.eventSink(MessageComposerEvents.Error(testException))
+            initialState.eventSink(MessageComposerEvent.Error(testException))
             assertThat(analyticsService.trackedErrors).containsExactly(testException)
         }
     }
@@ -963,10 +964,10 @@ class MessageComposerPresenterTest {
         }.test {
             val initialState = awaitFirstItem()
             assertThat(initialState.showTextFormatting).isFalse()
-            initialState.eventSink(MessageComposerEvents.AddAttachment)
+            initialState.eventSink(MessageComposerEvent.AddAttachment)
             val composerOptions = awaitItem()
             assertThat(composerOptions.showAttachmentSourcePicker).isTrue()
-            composerOptions.eventSink(MessageComposerEvents.ToggleTextFormatting(true))
+            composerOptions.eventSink(MessageComposerEvent.ToggleTextFormatting(true))
             skipItems(2) // composer options closed
             val showTextFormatting = awaitItem()
             assertThat(showTextFormatting.showAttachmentSourcePicker).isFalse()
@@ -975,7 +976,7 @@ class MessageComposerPresenterTest {
                 Interaction(index = null, interactionType = null, name = Interaction.Name.MobileRoomComposerFormattingEnabled)
             )
             analyticsService.capturedEvents.clear()
-            showTextFormatting.eventSink(MessageComposerEvents.ToggleTextFormatting(false))
+            showTextFormatting.eventSink(MessageComposerEvent.ToggleTextFormatting(false))
             skipItems(1)
             val finished = awaitItem()
             assertThat(finished.showTextFormatting).isFalse()
@@ -1008,33 +1009,33 @@ class MessageComposerPresenterTest {
             val initialState = awaitItem()
 
             // A null suggestion (no suggestion was received) returns nothing
-            initialState.eventSink(MessageComposerEvents.SuggestionReceived(null))
+            initialState.eventSink(MessageComposerEvent.SuggestionReceived(null))
             assertThat(awaitItem().suggestions).isEmpty()
 
             // An empty suggestion returns the room and joined members that are not the current user
-            initialState.eventSink(MessageComposerEvents.SuggestionReceived(Suggestion(0, 0, SuggestionType.Mention, "")))
+            initialState.eventSink(MessageComposerEvent.SuggestionReceived(Suggestion(0, 0, SuggestionType.Mention, "")))
             assertThat(awaitItem().suggestions)
                 .containsExactly(ResolvedSuggestion.AtRoom, ResolvedSuggestion.Member(bob), ResolvedSuggestion.Member(david))
 
             // A suggestion containing a part of "room" will also return the room mention
-            initialState.eventSink(MessageComposerEvents.SuggestionReceived(Suggestion(0, 0, SuggestionType.Mention, "roo")))
+            initialState.eventSink(MessageComposerEvent.SuggestionReceived(Suggestion(0, 0, SuggestionType.Mention, "roo")))
             assertThat(awaitItem().suggestions).containsExactly(ResolvedSuggestion.AtRoom)
 
             // A non-empty suggestion will return those joined members whose user id matches it
-            initialState.eventSink(MessageComposerEvents.SuggestionReceived(Suggestion(0, 0, SuggestionType.Mention, "bob")))
+            initialState.eventSink(MessageComposerEvent.SuggestionReceived(Suggestion(0, 0, SuggestionType.Mention, "bob")))
             assertThat(awaitItem().suggestions).containsExactly(ResolvedSuggestion.Member(bob))
 
             // A non-empty suggestion will return those joined members whose display name matches it
-            initialState.eventSink(MessageComposerEvents.SuggestionReceived(Suggestion(0, 0, SuggestionType.Mention, "dave")))
+            initialState.eventSink(MessageComposerEvent.SuggestionReceived(Suggestion(0, 0, SuggestionType.Mention, "dave")))
             assertThat(awaitItem().suggestions).containsExactly(ResolvedSuggestion.Member(david))
 
             // If the suggestion isn't a mention, no suggestions are returned
-            initialState.eventSink(MessageComposerEvents.SuggestionReceived(Suggestion(0, 0, SuggestionType.Command, "")))
+            initialState.eventSink(MessageComposerEvent.SuggestionReceived(Suggestion(0, 0, SuggestionType.Command, "")))
             assertThat(awaitItem().suggestions).isEmpty()
 
             // If user has no permission to send `@room` mentions, `RoomMemberSuggestion.Room` is not returned
             canUserTriggerRoomNotificationResult = false
-            initialState.eventSink(MessageComposerEvents.SuggestionReceived(Suggestion(0, 0, SuggestionType.Mention, "")))
+            initialState.eventSink(MessageComposerEvent.SuggestionReceived(Suggestion(0, 0, SuggestionType.Mention, "")))
             assertThat(awaitItem().suggestions)
                 .containsExactly(ResolvedSuggestion.Member(bob), ResolvedSuggestion.Member(david))
         }
@@ -1069,7 +1070,7 @@ class MessageComposerPresenterTest {
             val initialState = awaitItem()
 
             // An empty suggestion returns the joined members that are not the current user, but not the room
-            initialState.eventSink(MessageComposerEvents.SuggestionReceived(Suggestion(0, 0, SuggestionType.Mention, "")))
+            initialState.eventSink(MessageComposerEvent.SuggestionReceived(Suggestion(0, 0, SuggestionType.Mention, "")))
             skipItems(1)
             assertThat(awaitItem().suggestions)
                 .containsExactly(ResolvedSuggestion.Member(bob), ResolvedSuggestion.Member(david))
@@ -1089,7 +1090,7 @@ class MessageComposerPresenterTest {
         }.test {
             val initialState = awaitFirstItem()
             initialState.textEditorState.setHtml("Hey @bo")
-            initialState.eventSink(MessageComposerEvents.InsertSuggestion(ResolvedSuggestion.Member(aRoomMember(userId = A_USER_ID_2))))
+            initialState.eventSink(MessageComposerEvent.InsertSuggestion(ResolvedSuggestion.Member(aRoomMember(userId = A_USER_ID_2))))
 
             assertThat(initialState.textEditorState.messageHtml())
                 .isEqualTo("Hey <a href='https://matrix.to/#/${A_USER_ID_2.value}'>${A_USER_ID_2.value}</a>")
@@ -1132,7 +1133,7 @@ class MessageComposerPresenterTest {
                 hasAtRoomMention = false
             )
             initialState.textEditorState.setHtml(A_MESSAGE)
-            initialState.eventSink(MessageComposerEvents.SendMessage)
+            initialState.eventSink(MessageComposerEvent.SendMessage)
 
             advanceUntilIdle()
 
@@ -1140,7 +1141,7 @@ class MessageComposerPresenterTest {
                 .with(value(A_MESSAGE), any(), value(listOf(IntentionalMention.User(A_USER_ID))))
 
             // Check intentional mentions on reply sent
-            initialState.eventSink(MessageComposerEvents.SetMode(aReplyMode()))
+            initialState.eventSink(MessageComposerEvent.SetMode(aReplyMode()))
             val mentionUser2 = listOf(A_USER_ID_2.value)
             (awaitItem().textEditorState as? TextEditorState.Rich)?.richTextEditorState?.mentionsState = MentionsState(
                 userIds = mentionUser2,
@@ -1149,7 +1150,7 @@ class MessageComposerPresenterTest {
                 hasAtRoomMention = false
             )
 
-            initialState.eventSink(MessageComposerEvents.SendMessage)
+            initialState.eventSink(MessageComposerEvent.SendMessage)
             advanceUntilIdle()
 
             assert(replyMessageLambda)
@@ -1158,7 +1159,7 @@ class MessageComposerPresenterTest {
 
             // Check intentional mentions on edit message
             skipItems(1)
-            initialState.eventSink(MessageComposerEvents.SetMode(anEditMode()))
+            initialState.eventSink(MessageComposerEvent.SetMode(anEditMode()))
             val mentionUser3 = listOf(A_USER_ID_3.value)
             (awaitItem().textEditorState as? TextEditorState.Rich)?.richTextEditorState?.mentionsState = MentionsState(
                 userIds = mentionUser3,
@@ -1167,7 +1168,7 @@ class MessageComposerPresenterTest {
                 hasAtRoomMention = false
             )
 
-            initialState.eventSink(MessageComposerEvents.SendMessage)
+            initialState.eventSink(MessageComposerEvent.SendMessage)
             advanceUntilIdle()
 
             assert(editMessageLambda)
@@ -1184,7 +1185,7 @@ class MessageComposerPresenterTest {
             room = FakeJoinedRoom(
                 typingNoticeResult = { Result.success(Unit) },
                 liveTimeline = FakeTimeline().apply {
-                    sendFileLambda = { _, _, _, _, _, _ ->
+                    sendFileLambda = { _, _, _, _, _ ->
                         Result.success(FakeMediaUploadHandler())
                     }
                 }
@@ -1195,7 +1196,7 @@ class MessageComposerPresenterTest {
             remember(state, state.textEditorState.messageHtml()) { state }
         }.test {
             val initialState = awaitFirstItem()
-            initialState.eventSink.invoke(MessageComposerEvents.SendUri(Uri.parse("content://uri")))
+            initialState.eventSink.invoke(MessageComposerEvent.SendUri(Uri.parse("content://uri")))
             waitForPredicate { mediaPreProcessor.processCallCount == 1 }
         }
     }
@@ -1212,8 +1213,8 @@ class MessageComposerPresenterTest {
         }.test {
             val initialState = awaitFirstItem()
             typingNoticeResult.assertions().isNeverCalled()
-            initialState.eventSink.invoke(MessageComposerEvents.TypingNotice(true))
-            initialState.eventSink.invoke(MessageComposerEvents.TypingNotice(false))
+            initialState.eventSink.invoke(MessageComposerEvent.TypingNotice(true))
+            initialState.eventSink.invoke(MessageComposerEvent.TypingNotice(false))
             advanceUntilIdle()
             typingNoticeResult.assertions().isCalledExactly(2)
                 .withSequence(
@@ -1238,8 +1239,8 @@ class MessageComposerPresenterTest {
         }.test {
             val initialState = awaitFirstItem()
             typingNoticeResult.assertions().isNeverCalled()
-            initialState.eventSink.invoke(MessageComposerEvents.TypingNotice(true))
-            initialState.eventSink.invoke(MessageComposerEvents.TypingNotice(false))
+            initialState.eventSink.invoke(MessageComposerEvent.TypingNotice(true))
+            initialState.eventSink.invoke(MessageComposerEvent.TypingNotice(false))
             typingNoticeResult.assertions().isNeverCalled()
         }
     }
@@ -1421,7 +1422,7 @@ class MessageComposerPresenterTest {
             presenter.present()
         }.test {
             val initialState = awaitFirstItem()
-            initialState.eventSink.invoke(MessageComposerEvents.SaveDraft)
+            initialState.eventSink.invoke(MessageComposerEvent.SaveDraft)
             advanceUntilIdle()
             assert(saveDraftLambda)
                 .isCalledOnce()
@@ -1451,26 +1452,26 @@ class MessageComposerPresenterTest {
 
             val withMessageState = awaitItem()
             assertThat(withMessageState.textEditorState.messageMarkdown(permalinkBuilder)).isEqualTo(A_MESSAGE)
-            withMessageState.eventSink(MessageComposerEvents.SaveDraft)
+            withMessageState.eventSink(MessageComposerEvent.SaveDraft)
             advanceUntilIdle()
 
-            withMessageState.eventSink(MessageComposerEvents.ToggleTextFormatting(true))
+            withMessageState.eventSink(MessageComposerEvent.ToggleTextFormatting(true))
             skipItems(1)
             val withFormattingState = awaitItem()
             assertThat(withFormattingState.showTextFormatting).isTrue()
-            withFormattingState.eventSink(MessageComposerEvents.SaveDraft)
+            withFormattingState.eventSink(MessageComposerEvent.SaveDraft)
             advanceUntilIdle()
 
-            withFormattingState.eventSink(MessageComposerEvents.SetMode(anEditMode()))
+            withFormattingState.eventSink(MessageComposerEvent.SetMode(anEditMode()))
             val withEditModeState = awaitItem()
             assertThat(withEditModeState.mode).isEqualTo(anEditMode())
-            withEditModeState.eventSink(MessageComposerEvents.SaveDraft)
+            withEditModeState.eventSink(MessageComposerEvent.SaveDraft)
             advanceUntilIdle()
 
-            withEditModeState.eventSink(MessageComposerEvents.SetMode(aReplyMode()))
+            withEditModeState.eventSink(MessageComposerEvent.SetMode(aReplyMode()))
             val withReplyModeState = awaitItem()
             assertThat(withReplyModeState.mode).isEqualTo(aReplyMode())
-            withReplyModeState.eventSink(MessageComposerEvents.SaveDraft)
+            withReplyModeState.eventSink(MessageComposerEvent.SaveDraft)
             advanceUntilIdle()
 
             assert(saveDraftLambda)
@@ -1513,7 +1514,7 @@ class MessageComposerPresenterTest {
     }
 
     private suspend fun ReceiveTurbine<MessageComposerState>.backToNormalMode(state: MessageComposerState, skipCount: Int = 0): MessageComposerState {
-        state.eventSink.invoke(MessageComposerEvents.CloseSpecialMode)
+        state.eventSink.invoke(MessageComposerEvent.CloseSpecialMode)
         skipItems(skipCount)
         val normalState = awaitItem()
         assertThat(normalState.mode).isEqualTo(MessageComposerMode.Normal)
@@ -1524,9 +1525,9 @@ class MessageComposerPresenterTest {
         room: JoinedRoom = FakeJoinedRoom(
             typingNoticeResult = { Result.success(Unit) }
         ),
+        timeline: Timeline = room.liveTimeline,
         navigator: MessagesNavigator = FakeMessagesNavigator(),
         pickerProvider: PickerProvider = this@MessageComposerPresenterTest.pickerProvider,
-        featureFlagService: FeatureFlagService = this@MessageComposerPresenterTest.featureFlagService,
         locationService: LocationService = FakeLocationService(true),
         sessionPreferencesStore: SessionPreferencesStore = InMemorySessionPreferencesStore(),
         mediaPreProcessor: MediaPreProcessor = this@MessageComposerPresenterTest.mediaPreProcessor,
@@ -1542,15 +1543,29 @@ class MessageComposerPresenterTest {
         textPillificationHelper: TextPillificationHelper = FakeTextPillificationHelper(),
         isRichTextEditorEnabled: Boolean = true,
         draftService: ComposerDraftService = FakeComposerDraftService(),
+        mediaOptimizationConfigProvider: FakeMediaOptimizationConfigProvider = FakeMediaOptimizationConfigProvider(),
     ) = MessageComposerPresenter(
         navigator = navigator,
         sessionCoroutineScope = this,
         room = room,
         mediaPickerProvider = pickerProvider,
-        featureFlagService = featureFlagService,
         sessionPreferencesStore = sessionPreferencesStore,
         localMediaFactory = localMediaFactory,
-        mediaSender = MediaSender(mediaPreProcessor, room, InMemorySessionPreferencesStore()),
+        mediaSenderFactory = object : MediaSender.Factory {
+            override fun create(timelineMode: Timeline.Mode): MediaSender {
+                return MediaSender(
+                    preProcessor = mediaPreProcessor,
+                    room = room,
+                    timelineMode = timelineMode,
+                    mediaOptimizationConfigProvider = {
+                        MediaOptimizationConfig(
+                        compressImages = true,
+                        videoCompressionPreset = VideoCompressionPreset.STANDARD
+                    )
+                    }
+                )
+            }
+        },
         snackbarDispatcher = snackbarDispatcher,
         analyticsService = analyticsService,
         locationService = locationService,
@@ -1560,11 +1575,13 @@ class MessageComposerPresenterTest {
         permissionsPresenterFactory = FakePermissionsPresenterFactory(permissionPresenter),
         permalinkParser = permalinkParser,
         permalinkBuilder = permalinkBuilder,
-        timelineController = TimelineController(room),
+        timelineController = TimelineController(room, timeline),
         draftService = draftService,
         mentionSpanProvider = mentionSpanProvider,
         pillificationHelper = textPillificationHelper,
         suggestionsProcessor = SuggestionsProcessor(),
+        mediaOptimizationConfigProvider = mediaOptimizationConfigProvider,
+        notificationConversationService = notificationConversationService,
     ).apply {
         isTesting = true
         showTextFormatting = isRichTextEditorEnabled
@@ -1584,11 +1601,9 @@ fun anEditMode(
 fun anEditCaptionMode(
     eventOrTransactionId: EventOrTransactionId = AN_EVENT_ID.toEventOrTransactionId(),
     caption: String = A_CAPTION,
-    showCaptionCompatibilityWarning: Boolean = false,
 ) = MessageComposerMode.EditCaption(
     eventOrTransactionId = eventOrTransactionId,
     content = caption,
-    showCaptionCompatibilityWarning = showCaptionCompatibilityWarning,
 )
 
 fun aReplyMode() = MessageComposerMode.Reply(

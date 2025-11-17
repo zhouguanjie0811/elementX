@@ -1,7 +1,8 @@
 /*
- * Copyright 2024 New Vector Ltd.
+ * Copyright (c) 2025 Element Creations Ltd.
+ * Copyright 2024, 2025 New Vector Ltd.
  *
- * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+ * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial.
  * Please see LICENSE files in the repository root for full details.
  */
 
@@ -17,7 +18,6 @@ import io.element.android.libraries.architecture.AsyncAction
 import io.element.android.libraries.core.mimetype.MimeTypes
 import io.element.android.libraries.matrix.api.MatrixClient
 import io.element.android.libraries.matrix.api.core.EventId
-import io.element.android.libraries.matrix.api.core.ProgressCallback
 import io.element.android.libraries.matrix.api.media.FileInfo
 import io.element.android.libraries.matrix.test.A_MESSAGE
 import io.element.android.libraries.matrix.test.A_ROOM_ID
@@ -26,8 +26,8 @@ import io.element.android.libraries.matrix.test.media.FakeMediaUploadHandler
 import io.element.android.libraries.matrix.test.room.FakeJoinedRoom
 import io.element.android.libraries.matrix.test.timeline.FakeTimeline
 import io.element.android.libraries.mediaupload.api.MediaPreProcessor
+import io.element.android.libraries.mediaupload.test.FakeMediaOptimizationConfigProvider
 import io.element.android.libraries.mediaupload.test.FakeMediaPreProcessor
-import io.element.android.libraries.preferences.test.InMemorySessionPreferencesStore
 import io.element.android.services.appnavstate.api.ActiveRoomsHolder
 import io.element.android.tests.testutils.WarmUpRule
 import io.element.android.tests.testutils.lambda.lambdaRecorder
@@ -122,7 +122,7 @@ class SharePresenterTest {
     @Test
     fun `present - send media ok`() = runTest {
         val sendFileResult =
-            lambdaRecorder<File, FileInfo, String?, String?, ProgressCallback?, EventId?, Result<FakeMediaUploadHandler>> { _, _, _, _, _, _ ->
+            lambdaRecorder<File, FileInfo, String?, String?, EventId?, Result<FakeMediaUploadHandler>> { _, _, _, _, _ ->
             Result.success(FakeMediaUploadHandler())
         }
         val joinedRoom = FakeJoinedRoom(
@@ -159,22 +159,23 @@ class SharePresenterTest {
             sendFileResult.assertions().isCalledOnce()
         }
     }
+}
 
-    private fun TestScope.createSharePresenter(
-        intent: Intent = Intent(),
-        shareIntentHandler: ShareIntentHandler = FakeShareIntentHandler(),
-        matrixClient: MatrixClient = FakeMatrixClient(),
-        mediaPreProcessor: MediaPreProcessor = FakeMediaPreProcessor(),
-        activeRoomsHolder: ActiveRoomsHolder = ActiveRoomsHolder(),
-    ): SharePresenter {
-        return SharePresenter(
-            intent = intent,
-            sessionCoroutineScope = this,
-            shareIntentHandler = shareIntentHandler,
-            matrixClient = matrixClient,
-            mediaPreProcessor = mediaPreProcessor,
-            sessionPreferencesStore = InMemorySessionPreferencesStore(),
-            activeRoomsHolder = activeRoomsHolder,
-        )
-    }
+internal fun TestScope.createSharePresenter(
+    intent: Intent = Intent(),
+    shareIntentHandler: ShareIntentHandler = FakeShareIntentHandler(),
+    matrixClient: MatrixClient = FakeMatrixClient(),
+    mediaPreProcessor: MediaPreProcessor = FakeMediaPreProcessor(),
+    activeRoomsHolder: ActiveRoomsHolder = ActiveRoomsHolder(),
+    mediaOptimizationConfigProvider: FakeMediaOptimizationConfigProvider = FakeMediaOptimizationConfigProvider(),
+): SharePresenter {
+    return SharePresenter(
+        intent = intent,
+        sessionCoroutineScope = this,
+        shareIntentHandler = shareIntentHandler,
+        matrixClient = matrixClient,
+        mediaPreProcessor = mediaPreProcessor,
+        activeRoomsHolder = activeRoomsHolder,
+        mediaOptimizationConfigProvider = mediaOptimizationConfigProvider,
+    )
 }
